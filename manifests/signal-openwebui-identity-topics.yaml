@@ -1,7 +1,7 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: signal-preview-openwebui-topics
+  name: signal-openwebui-identity-topics
   namespace: kafka
   annotations:
     argocd.argoproj.io/sync-wave: "42"
@@ -44,23 +44,28 @@ spec:
                   --command-config /tmp/kafka-admin.properties "$@"
               }
 
-              request=signal.preview.openwebui.identity.requests.v1
-              response=signal.preview.openwebui.identity.responses.v1
-              receiver=signal-preview-openwebui-identity
-              caller=signal-preview-openwebui-identity-caller
-
-              # Install ACLs before creating topics because Kafka permits access
-              # to resources that have no ACLs in the current broker configuration.
-              protect_topics() {
+              # Install scoped ACLs before creating the topics. Resources
+              # without any matching ACLs can default to open on this broker.
+              protect_channel() {
+                local request="$1" response="$2" receiver="$3" caller="$4"
                 kafka_cli kafka-acls.sh --add --allow-principal "User:$receiver" --topic "$request" --operation Read --operation Describe &&
-                kafka_cli kafka-acls.sh --add --allow-principal "User:$receiver" --topic "$response" --operation Write --operation Describe &&
+                kafka_cli kafka-acls.sh --add --allow-principal "User:$caller" --topic "$request" --operation Write --operation Describe &&
                 kafka_cli kafka-acls.sh --add --allow-principal "User:$caller" --topic "$response" --operation Read --operation Describe &&
-                kafka_cli kafka-acls.sh --add --allow-principal "User:$caller" --topic "$request" --operation Write --operation Describe
+                kafka_cli kafka-acls.sh --add --allow-principal "User:$receiver" --topic "$response" --operation Write --operation Describe &&
+                kafka_cli kafka-acls.sh --add --allow-principal "User:$receiver" --group "${receiver}-v1" --operation Read --operation Describe &&
+                kafka_cli kafka-acls.sh --add --allow-principal "User:$caller" --group "${caller}-v1" --operation Read --operation Describe
               }
 
-              until protect_topics; do sleep 5; done
-              for topic in "$request" "$response"; do
-                kafka_cli kafka-topics.sh --create --if-not-exists --topic "$topic" \
-                  --partitions 3 --replication-factor 3 --config min.insync.replicas=2 \
-                  --config retention.ms=3600000
+              for channel in preview production; do
+                request="signal.${channel}.openwebui.identity.requests.v1"
+                response="signal.${channel}.openwebui.identity.responses.v1"
+                receiver="signal-${channel}-openwebui-identity"
+                caller="${receiver}-caller"
+
+                until protect_channel "$request" "$response" "$receiver" "$caller"; do sleep 5; done
+                for topic in "$request" "$response"; do
+                  kafka_cli kafka-topics.sh --create --if-not-exists --topic "$topic" \
+                    --partitions 3 --replication-factor 3 --config min.insync.replicas=2 \
+                    --config retention.ms=3600000
+                done
               done

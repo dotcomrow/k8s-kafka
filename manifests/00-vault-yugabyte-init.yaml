@@ -127,8 +127,6 @@ spec:
           ensure_vault_value secret/kafka-scram-user-cms-content-resolver-topic-write "batch.cms.content.translation.requests.v1"
           ensure_vault_value secret/kafka-scram-user-cms-content-resolver-topic-describe "batch.cms.content.translation.requests.v1"
 
-          signal_request_topic="signal.preview.openwebui.identity.requests.v1"
-          signal_response_topic="signal.preview.openwebui.identity.responses.v1"
           seed_signal_principal() {
             local principal="$1" read_topic="$2" write_topic="$3" group="$4"
             local base="secret/kafka-scram-user-$principal"
@@ -141,18 +139,22 @@ spec:
             ensure_vault_value "$base-group-read" "$group"
             ensure_vault_value "$base-group-describe" "$group"
           }
-          seed_signal_principal signal-preview-openwebui-identity \
-            "$signal_request_topic" "$signal_response_topic" signal-preview-openwebui-identity-v1
-          seed_signal_principal signal-preview-openwebui-identity-caller \
-            "$signal_response_topic" "$signal_request_topic" signal-preview-openwebui-identity-caller-v1
+          for channel in preview production; do
+            receiver="signal-${channel}-openwebui-identity"
+            caller="${receiver}-caller"
+            request="signal.${channel}.openwebui.identity.requests.v1"
+            response="signal.${channel}.openwebui.identity.responses.v1"
+            seed_signal_principal "$receiver" "$request" "$response" "${receiver}-v1"
+            seed_signal_principal "$caller" "$response" "$request" "${caller}-v1"
 
-          vault policy write signal-preview-openwebui-identity - <<'EOP'
-          path "secret/data/kafka-scram-user-signal-preview-openwebui-identity"          { capabilities = ["read"] }
-          path "secret/data/kafka-scram-user-signal-preview-openwebui-identity-password" { capabilities = ["read"] }
+            vault policy write "$receiver" - <<EOP
+          path "secret/data/kafka-scram-user-${receiver}"          { capabilities = ["read"] }
+          path "secret/data/kafka-scram-user-${receiver}-password" { capabilities = ["read"] }
           EOP
 
-          vault write auth/${AUTH_PATH}/role/signal-preview-openwebui-identity \
-            bound_service_account_names="signal-preview-openwebui-identity-externalsecrets" \
-            bound_service_account_namespaces="ollama" \
-            policies="signal-preview-openwebui-identity" ttl="24h" >/dev/null
+            vault write "auth/${AUTH_PATH}/role/${receiver}" \
+              bound_service_account_names="${receiver}-externalsecrets" \
+              bound_service_account_namespaces="ollama" \
+              policies="$receiver" ttl="24h" >/dev/null
+          done
         volumeMounts: [{ name: root-token, mountPath: /vault-token, readOnly: true }]
