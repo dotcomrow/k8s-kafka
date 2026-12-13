@@ -126,4 +126,35 @@ spec:
           ensure_vault_generated_value secret/kafka-scram-user-cms-content-resolver-password
           ensure_vault_value secret/kafka-scram-user-cms-content-resolver-topic-write "batch.cms.content.translation.requests.v1"
           ensure_vault_value secret/kafka-scram-user-cms-content-resolver-topic-describe "batch.cms.content.translation.requests.v1"
+
+          seed_signal_principal() {
+            local principal="$1" read_topic="$2" write_topic="$3" group="$4"
+            local base="secret/kafka-scram-user-$principal"
+            ensure_vault_value "$base" "$principal"
+            ensure_vault_generated_value "$base-password"
+            ensure_vault_value "$base-inherit-default-acls" "false"
+            ensure_vault_value "$base-topic-read" "$read_topic"
+            ensure_vault_value "$base-topic-write" "$write_topic"
+            ensure_vault_value "$base-topic-describe" "$read_topic,$write_topic"
+            ensure_vault_value "$base-group-read" "$group"
+            ensure_vault_value "$base-group-describe" "$group"
+          }
+          for channel in preview production; do
+            receiver="signal-${channel}-openwebui-identity"
+            caller="${receiver}-caller"
+            request="signal.${channel}.openwebui.identity.requests.v1"
+            response="signal.${channel}.openwebui.identity.responses.v1"
+            seed_signal_principal "$receiver" "$request" "$response" "${receiver}-v1"
+            seed_signal_principal "$caller" "$response" "$request" "${caller}-v1"
+
+            vault policy write "$receiver" - <<EOP
+          path "secret/data/kafka-scram-user-${receiver}"          { capabilities = ["read"] }
+          path "secret/data/kafka-scram-user-${receiver}-password" { capabilities = ["read"] }
+          EOP
+
+            vault write "auth/${AUTH_PATH}/role/${receiver}" \
+              bound_service_account_names="${receiver}-externalsecrets" \
+              bound_service_account_namespaces="ollama" \
+              policies="$receiver" ttl="24h" >/dev/null
+          done
         volumeMounts: [{ name: root-token, mountPath: /vault-token, readOnly: true }]
