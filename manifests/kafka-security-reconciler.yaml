@@ -322,7 +322,7 @@ spec:
                         user_id="${key#${VAULT_USERS_KEY_PREFIX}}"
                         [[ -n "${user_id}" ]] || continue
                         case "${user_id}" in
-                          *-password|*-scram-iterations|*-resource-pattern-type|*-topic-all|*-topic-read|*-topic-write|*-topic-describe|*-group-read|*-group-describe|*-cluster-describe)
+                          *-password|*-scram-iterations|*-resource-pattern-type|*-inherit-default-acls|*-topic-all|*-topic-read|*-topic-write|*-topic-describe|*-group-read|*-group-describe|*-cluster-describe)
                             continue
                             ;;
                         esac
@@ -466,7 +466,7 @@ spec:
                   ensure_user() {
                     local user_id="$1"
                     local principal="$2"
-                    local base password iterations pattern_type cluster_describe
+                    local base password iterations pattern_type cluster_describe inherit_defaults
                     local topic_all topic_read topic_write topic_describe
                     local group_read group_describe
 
@@ -524,13 +524,16 @@ spec:
                     group_describe="$(vault_value_or_empty "${base}-group-describe" | tr -d '\r\n')"
                     cluster_describe="$(vault_value_or_empty "${base}-cluster-describe" | tr -d '\r\n' | tr '[:upper:]' '[:lower:]')"
 
-                    [[ -n "${topic_all}" ]] || topic_all="${KAFKA_DEFAULT_TOPIC_ALL}"
-                    [[ -n "${topic_read}" ]] || topic_read="${KAFKA_DEFAULT_TOPIC_READ}"
-                    [[ -n "${topic_write}" ]] || topic_write="${KAFKA_DEFAULT_TOPIC_WRITE}"
-                    [[ -n "${topic_describe}" ]] || topic_describe="${KAFKA_DEFAULT_TOPIC_DESCRIBE}"
-                    [[ -n "${group_read}" ]] || group_read="${KAFKA_DEFAULT_GROUP_READ}"
-                    [[ -n "${group_describe}" ]] || group_describe="${KAFKA_DEFAULT_GROUP_DESCRIBE}"
-                    [[ -n "${cluster_describe}" ]] || cluster_describe="${KAFKA_DEFAULT_CLUSTER_DESCRIBE}"
+                    inherit_defaults="$(vault_value_or_empty "${base}-inherit-default-acls" | tr -d '\r\n')"
+                    if [[ "${inherit_defaults}" != "false" ]]; then
+                      [[ -n "${topic_all}" ]] || topic_all="${KAFKA_DEFAULT_TOPIC_ALL}"
+                      [[ -n "${topic_read}" ]] || topic_read="${KAFKA_DEFAULT_TOPIC_READ}"
+                      [[ -n "${topic_write}" ]] || topic_write="${KAFKA_DEFAULT_TOPIC_WRITE}"
+                      [[ -n "${topic_describe}" ]] || topic_describe="${KAFKA_DEFAULT_TOPIC_DESCRIBE}"
+                      [[ -n "${group_read}" ]] || group_read="${KAFKA_DEFAULT_GROUP_READ}"
+                      [[ -n "${group_describe}" ]] || group_describe="${KAFKA_DEFAULT_GROUP_DESCRIBE}"
+                      [[ -n "${cluster_describe}" ]] || cluster_describe="${KAFKA_DEFAULT_CLUSTER_DESCRIBE}"
+                    fi
 
                     # Kafka's CLI accepts repeated resource flags. Batch each
                     # ACL class so one JVM handles all matching topics/groups
