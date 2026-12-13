@@ -145,13 +145,9 @@ spec:
             request="signal.${channel}.openwebui.identity.requests.v1"
             response="signal.${channel}.openwebui.identity.responses.v1"
             seed_signal_principal "$receiver" "$request" "$response" "${receiver}-v1"
-            if [ "$channel" = preview ]; then
-              seed_signal_principal "$caller" \
-                "$response,signal.preview.answers.requests.v1" \
-                "$request,signal.preview.answers.responses.v1" "${caller}-v1"
-            else
-              seed_signal_principal "$caller" "$response" "$request" "${caller}-v1"
-            fi
+            seed_signal_principal "$caller" \
+              "$response,signal.${channel}.answers.requests.v1" \
+              "$request,signal.${channel}.answers.responses.v1" "${caller}-v1"
 
             vault policy write "$receiver" - <<EOP
           path "secret/data/kafka-scram-user-${receiver}"          { capabilities = ["read"] }
@@ -162,15 +158,14 @@ spec:
               bound_service_account_names="${receiver}-externalsecrets" \
               bound_service_account_namespaces="ollama" \
               policies="$receiver" ttl="24h" >/dev/null
-          done
 
-          signal_caller=signal-preview-openwebui-identity-caller
-          vault policy write "$signal_caller" - <<'EOP'
-          path "secret/data/kafka-scram-user-signal-preview-openwebui-identity-caller"          { capabilities = ["read"] }
-          path "secret/data/kafka-scram-user-signal-preview-openwebui-identity-caller-password" { capabilities = ["read"] }
+            vault policy write "$caller" - <<EOP
+          path "secret/data/kafka-scram-user-${caller}"          { capabilities = ["read"] }
+          path "secret/data/kafka-scram-user-${caller}-password" { capabilities = ["read"] }
           EOP
-          vault write "auth/${AUTH_PATH}/role/$signal_caller" \
-            bound_service_account_names="signal-preview-openwebui-caller-externalsecrets" \
-            bound_service_account_namespaces="research" \
-            policies="$signal_caller" ttl="24h" >/dev/null
+            vault write "auth/${AUTH_PATH}/role/$caller" \
+              bound_service_account_names="signal-${channel}-openwebui-caller-externalsecrets" \
+              bound_service_account_namespaces="research" \
+              policies="$caller" ttl="24h" >/dev/null
+          done
         volumeMounts: [{ name: root-token, mountPath: /vault-token, readOnly: true }]
