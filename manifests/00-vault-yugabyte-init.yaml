@@ -127,7 +127,7 @@ spec:
           ensure_vault_value secret/kafka-scram-user-cms-content-resolver-topic-write "batch.cms.content.translation.requests.v1"
           ensure_vault_value secret/kafka-scram-user-cms-content-resolver-topic-describe "batch.cms.content.translation.requests.v1"
 
-          seed_signal_principal() {
+          seed_restricted_principal() {
             local principal="$1" read_topic="$2" write_topic="$3" group="$4"
             local base="secret/kafka-scram-user-$principal"
             ensure_vault_value "$base" "$principal"
@@ -139,13 +139,17 @@ spec:
             ensure_vault_value "$base-group-read" "$group"
             ensure_vault_value "$base-group-describe" "$group"
           }
+          seed_restricted_principal account-notification-devices \
+            account.notification-devices.requests.v1 account.notification-devices.responses.v1 \
+            account-notification-devices-v1
+
           for channel in preview production; do
             receiver="signal-${channel}-openwebui-identity"
             caller="${receiver}-caller"
             request="signal.${channel}.openwebui.identity.requests.v1"
             response="signal.${channel}.openwebui.identity.responses.v1"
-            seed_signal_principal "$receiver" "$request" "$response" "${receiver}-v1"
-            seed_signal_principal "$caller" \
+            seed_restricted_principal "$receiver" "$request" "$response" "${receiver}-v1"
+            seed_restricted_principal "$caller" \
               "$response,signal.${channel}.answers.requests.v1" \
               "$request,signal.${channel}.answers.responses.v1" "${caller}-v1"
 
