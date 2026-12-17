@@ -1,7 +1,7 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: signal-api-workflow-topics-v1
+  name: signal-api-workflow-topics-v2
   namespace: kafka
   annotations:
     argocd.argoproj.io/sync-wave: "2"
@@ -44,8 +44,8 @@ spec:
                 topic="signal.${channel}.api-workflow-runs.v1"
                 worker="signal-${channel}-openwebui-identity-caller"
                 kafka kafka-topics.sh --create --if-not-exists --topic "$topic" --partitions 3 --replication-factor 3                   --config retention.ms=86400000 --config min.insync.replicas=2
-                kafka kafka-acls.sh --add --allow-principal User:research-data-platform --topic "$topic" --operation Write --operation Describe
-                kafka kafka-acls.sh --add --allow-principal "User:$worker" --topic "$topic" --operation Read --operation Describe
+                kafka kafka-acls.sh --add --allow-principal "User:$worker" --topic "$topic" --operation Read --operation Write --operation Describe
+                kafka kafka-acls.sh --remove --force --allow-principal User:research-data-platform --topic "$topic" --operation Write --operation Describe
                 kafka kafka-acls.sh --add --allow-principal "User:$worker" --group "signal-${channel}-result-actions-v1" --operation Read --operation Describe
                 kafka kafka-topics.sh --describe --topic "$topic"
               done
