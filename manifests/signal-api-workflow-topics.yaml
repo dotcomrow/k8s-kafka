@@ -1,0 +1,51 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: signal-api-workflow-topics-v1
+  namespace: kafka
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  backoffLimit: 5
+  template:
+    metadata:
+      annotations:
+        linkerd.io/inject: "disabled"
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: reconcile
+          image: apache/kafka:3.9.0
+          env:
+            - name: KAFKA_ADMIN_USERNAME
+              valueFrom:
+                secretKeyRef: { name: kafka-security-credentials, key: admin_username }
+            - name: KAFKA_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: kafka-security-credentials, key: admin_password }
+          command: ["/bin/bash", "-ec"]
+          args:
+            - |
+              set -euo pipefail
+              umask 077
+              config="$(mktemp)"
+              trap 'rm -f "$config"' EXIT
+              cat > "$config" <<PROPERTIES
+              security.protocol=SASL_PLAINTEXT
+              sasl.mechanism=SCRAM-SHA-256
+              sasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required username="${KAFKA_ADMIN_USERNAME}" password="${KAFKA_ADMIN_PASSWORD}";
+              PROPERTIES
+              kafka() {
+                local script="$1"
+                shift
+                timeout 60 "/opt/kafka/bin/$script" --bootstrap-server kafka.kafka.svc.internal.lan:9092 --command-config "$config" "$@"
+              }
+              for channel in preview production; do
+                topic="signal.${channel}.api-workflow-runs.v1"
+                worker="signal-${channel}-openwebui-identity-caller"
+                kafka kafka-topics.sh --create --if-not-exists --topic "$topic" --partitions 3 --replication-factor 3                   --config retention.ms=86400000 --config min.insync.replicas=2
+                kafka kafka-acls.sh --add --allow-principal User:research-data-platform --topic "$topic" --operation Write --operation Describe
+                kafka kafka-acls.sh --add --allow-principal "User:$worker" --topic "$topic" --operation Read --operation Describe
+                kafka kafka-acls.sh --add --allow-principal "User:$worker" --group "signal-${channel}-result-actions-v1" --operation Read --operation Describe
+                kafka kafka-topics.sh --describe --topic "$topic"
+              done
