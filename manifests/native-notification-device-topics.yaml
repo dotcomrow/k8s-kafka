@@ -1,0 +1,61 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: native-notification-device-topics
+  namespace: kafka
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  backoffLimit: 5
+  template:
+    metadata:
+      annotations:
+        linkerd.io/inject: "disabled"
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: reconcile
+          image: apache/kafka:3.9.0
+          env:
+            - name: KAFKA_ADMIN_USERNAME
+              valueFrom:
+                secretKeyRef: { name: kafka-security-credentials, key: admin_username }
+            - name: KAFKA_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: kafka-security-credentials, key: admin_password }
+            - name: GRAPHQL_USERNAME
+              valueFrom:
+                secretKeyRef: { name: kafka-security-credentials, key: graphql_async_username }
+            - name: NOTIFICATION_USERNAME
+              valueFrom:
+                secretKeyRef: { name: kafka-security-credentials, key: nifi_username }
+          command: ["/bin/bash", "-ec"]
+          args:
+            - |
+              set -euo pipefail
+              umask 077
+              config="$(mktemp)"
+              trap 'rm -f "$config"' EXIT
+              cat > "$config" <<PROPERTIES
+              security.protocol=SASL_PLAINTEXT
+              sasl.mechanism=SCRAM-SHA-256
+              sasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required username="${KAFKA_ADMIN_USERNAME}" password="${KAFKA_ADMIN_PASSWORD}";
+              PROPERTIES
+              kafka() {
+                local script="$1"
+                shift
+                timeout 60 "/opt/kafka/bin/$script" --bootstrap-server kafka.kafka.svc.internal.lan:9092 --command-config "$config" "$@"
+              }
+              for channel in preview production; do
+                requests="account.native-devices.${channel}.requests.v1"
+                responses="account.native-devices.${channel}.responses.v1"
+                for topic in "$requests" "$responses"; do
+                  kafka kafka-topics.sh --create --if-not-exists --topic "$topic" --partitions 3 --replication-factor 3 \
+                    --config retention.ms=900000 --config segment.ms=60000 --config min.insync.replicas=2
+                done
+                kafka kafka-acls.sh --add --allow-principal "User:$GRAPHQL_USERNAME" --topic "$requests" --operation Write --operation Describe
+                kafka kafka-acls.sh --add --allow-principal "User:$GRAPHQL_USERNAME" --topic "$responses" --operation Read --operation Describe
+                kafka kafka-acls.sh --add --allow-principal "User:$NOTIFICATION_USERNAME" --topic "$requests" --operation Read --operation Describe
+                kafka kafka-acls.sh --add --allow-principal "User:$NOTIFICATION_USERNAME" --topic "$responses" --operation Write --operation Describe
+                kafka kafka-acls.sh --add --allow-principal "User:$NOTIFICATION_USERNAME" --group "platform-native-devices-${channel}-v1" --operation Read --operation Describe
+              done
