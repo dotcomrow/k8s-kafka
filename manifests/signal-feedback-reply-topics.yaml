@@ -1,0 +1,64 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: signal-feedback-reply-topics
+  namespace: kafka
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  backoffLimit: 5
+  template:
+    metadata:
+      annotations:
+        linkerd.io/inject: "disabled"
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: reconcile
+          image: apache/kafka:3.9.0
+          env:
+            - name: KAFKA_ADMIN_USERNAME
+              valueFrom:
+                secretKeyRef: { name: kafka-security-credentials, key: admin_username }
+            - name: KAFKA_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: kafka-security-credentials, key: admin_password }
+            - name: GRAPHQL_USERNAME
+              valueFrom:
+                secretKeyRef: { name: kafka-security-credentials, key: graphql_async_username }
+            - name: NOTIFICATION_USERNAME
+              valueFrom:
+                secretKeyRef: { name: kafka-security-credentials, key: nifi_username }
+          command: ["/bin/bash", "-ec"]
+          args:
+            - |
+              set -euo pipefail
+              umask 077
+              config="$(mktemp)"
+              trap 'rm -f "$config"' EXIT
+              cat > "$config" <<PROPERTIES
+              security.protocol=SASL_PLAINTEXT
+              sasl.mechanism=SCRAM-SHA-256
+              sasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required username="${KAFKA_ADMIN_USERNAME}" password="${KAFKA_ADMIN_PASSWORD}";
+              PROPERTIES
+              kafka() {
+                local script="$1"
+                shift
+                timeout 60 "/opt/kafka/bin/$script" --bootstrap-server kafka.kafka.svc.internal.lan:9092 --command-config "$config" "$@"
+              }
+              for channel in preview production; do
+                for direction in requests responses; do
+                  topic="signal.${channel}.feedback.staff.${direction}.v1"
+                  kafka kafka-topics.sh --create --if-not-exists --topic "$topic" --partitions 3 --replication-factor 3 \
+                    --config retention.ms=3600000 --config segment.ms=60000 --config min.insync.replicas=2
+                  kafka kafka-acls.sh --add --allow-principal "User:$GRAPHQL_USERNAME" --topic "$topic" --operation Read --operation Write --operation Describe
+                  kafka kafka-topics.sh --describe --topic "$topic"
+                done
+                topic="signal.${channel}.feedback.reply-notifications.v1"
+                kafka kafka-topics.sh --create --if-not-exists --topic "$topic" --partitions 3 --replication-factor 3 \
+                  --config retention.ms=86400000 --config min.insync.replicas=2
+                kafka kafka-acls.sh --add --allow-principal "User:$GRAPHQL_USERNAME" --topic "$topic" --operation Write --operation Describe
+                kafka kafka-acls.sh --add --allow-principal "User:$NOTIFICATION_USERNAME" --topic "$topic" --operation Read --operation Describe
+                kafka kafka-acls.sh --add --allow-principal "User:$NOTIFICATION_USERNAME" --group "platform-notification-signal-${channel}-feedback-reply-v1" --operation Read --operation Describe
+              done
+              kafka kafka-acls.sh --add --allow-principal "User:$GRAPHQL_USERNAME" --group graphql-operation-discourse-feedback-staff-v1 --operation Read --operation Describe
