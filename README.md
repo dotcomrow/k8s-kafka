@@ -192,6 +192,10 @@ CMS content translation producer:
 
 NiFi already has prefixed `batch.*` ACLs from bootstrap, so it can consume `batch.cms.content.translation.requests.v1` and write `batch.cms.content.translation.requests.dlq.v1`.
 
+## Replicated capacity baseline
+
+Run `bash scripts/kafka-replicated-capacity-test.sh --teleport` from the authorized workstation, or omit `--teleport` when using an existing direct Kubernetes context. The producer and consumer run in a short-lived server Job. It sends 18,000 synthetic 1 KiB records at 150 records per second, with RF3, minimum ISR 2, and `acks=all`. The test uses the broker image already serving and an isolated topic, and verifies all records are consumed. It reports producer acknowledgment percentiles and consumer throughput. Capture broker CPU and replication health over the same window when comparing reservations. The benchmark Job expires after completion and cleans up its topic.
+
 ## Verify
 ```sh
 kubectl -n kafka logs job/kafka-security-bootstrap --tail=200
