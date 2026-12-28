@@ -207,3 +207,9 @@ kubectl -n kafka get pods -l app=flink
 kubectl -n kafka exec deploy/flink -- wget -qO- http://localhost:8081/overview
 kubectl -n kafka get svc oauth2-proxy nifi flink-oauth2-proxy
 ```
+
+## License
+
+Original work in this repository is licensed under the
+[GNU Affero General Public License, version 3 only](LICENSE) (`AGPL-3.0-only`).
+Third-party materials and files with separate license notices retain their own terms.
